@@ -100,6 +100,8 @@ class Options:
 
     reference_lock_file: str | None = None
 
+    print_build_logs: bool = False
+
     cachix_cache: str | None = None
 
     attic_cache: str | None = None
@@ -319,6 +321,13 @@ async def parse_args(args: list[str]) -> Options:
         help="Don't use nix-output-monitor to print build output (default: false)",
         action="store_true",
         default=None,
+    )
+    parser.add_argument(
+        "-L",
+        "--print-build-logs",
+        help="Print full build logs on standard error",
+        action="store_true",
+        default=False,
     )
     parser.add_argument(
         "--systems",
@@ -548,6 +557,7 @@ async def parse_args(args: list[str]) -> Options:
         override_inputs=a.override_input,
         select_expr=a.select,
         reference_lock_file=a.reference_lock_file,
+        print_build_logs=a.print_build_logs,
     )
 
 
@@ -1064,6 +1074,8 @@ async def nix_build(
     )
     if nom_pipe is not None:
         args += ["--log-format", "internal-json", "-v"]
+    elif opts.print_build_logs:
+        args += ["-L"]
     if opts.no_link:
         args += ["--no-link"]
     else:
