@@ -43,6 +43,7 @@ def test_github_actions_workflow() -> None:
                     success=True,
                     duration=2.1,
                     error=None,
+                    cache_status="not-cached",
                 ),
                 Result(
                     result_type=ResultType.BUILD,
@@ -50,6 +51,7 @@ def test_github_actions_workflow() -> None:
                     success=True,
                     duration=15.3,
                     error=None,
+                    cache_status="not-cached",
                 ),
                 Result(
                     result_type=ResultType.EVAL,
@@ -57,6 +59,7 @@ def test_github_actions_workflow() -> None:
                     success=True,
                     duration=1.8,
                     error=None,
+                    cache_status="not-cached",
                 ),
                 Result(
                     result_type=ResultType.BUILD,
@@ -72,6 +75,7 @@ def test_github_actions_workflow() -> None:
                         "> error: missing dependency: libfoo\n"
                         "> build failed"
                     ),
+                    cache_status="not-cached",
                 ),
                 Result(
                     result_type=ResultType.UPLOAD,
@@ -79,6 +83,30 @@ def test_github_actions_workflow() -> None:
                     success=True,
                     duration=3.5,
                     error=None,
+                ),
+                Result(
+                    result_type=ResultType.EVAL,
+                    attr="package-c",
+                    success=True,
+                    duration=1.1,
+                    error=None,
+                    cache_status="cached",
+                ),
+                Result(
+                    result_type=ResultType.EVAL,
+                    attr="package-d",
+                    success=True,
+                    duration=1.2,
+                    error=None,
+                    cache_status="local",
+                ),
+                Result(
+                    result_type=ResultType.BUILD,
+                    attr="package-d",
+                    success=True,
+                    duration=2.0,
+                    error=None,
+                    cache_status="local",
                 ),
             ]
 
@@ -92,7 +120,7 @@ def test_github_actions_workflow() -> None:
             # Verify content includes expected sections
             assert "# nix-fast-build Results" in content
             assert "❌ Build Failed" in content
-            assert "1 failed, 4 successful" in content
+            assert "1 failed, 7 successful" in content
             assert "### Failed Builds" in content
             assert "## Successful Operations" in content
 
@@ -103,9 +131,15 @@ def test_github_actions_workflow() -> None:
             assert "Build Log" in content
 
             # Verify successful operations are listed
-            assert "Built 1 packages" in content
-            assert "Evaluated 2 attributes" in content
+            assert "Built 2 packages" in content
+            assert "Evaluated 4 attributes" in content
             assert "Upload: 1 successful" in content
+
+            # Verify cache annotations are present
+            assert "package-a (15.30s) (actually built)" in content
+            assert "package-d (2.00s) (already in local store)" in content
+            assert "Skipped 1 packages (already cached)" in content
+            assert "- package-c" in content
 
     finally:
         # Restore original environment

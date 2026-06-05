@@ -363,6 +363,10 @@ options:
   --no-download         Do not download build results from remote machine
   --skip-cached         Skip builds that are already present in the binary
                         cache (default: false)
+  --always-check-cache-status
+                        Always check cache status of evaluated packages. This
+                        could be slow for many evaluated derivations. (default:
+                        false)
   --copy-to COPY_TO     Copy build results to the given path (passed to nix
                         copy, i.e. file:///tmp/cache?compression=none)
   --debug               debug logging output
