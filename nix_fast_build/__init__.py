@@ -84,6 +84,7 @@ class Options:
     systems: set[str] = field(default_factory=set)
     eval_max_memory_size: int = 4096
     skip_cached: bool = False
+    always_check_cache_status: bool = False
     eval_workers: int = field(default_factory=multiprocessing.cpu_count)
     max_jobs: int = 0
     retries: int = 0
@@ -147,6 +148,7 @@ class Result:
     error: str | None
     log_output: str | None = None
     outputs: dict[str, str] | None = None
+    cache_status: str | None = None
 
 
 def _maybe_remote(
@@ -365,6 +367,11 @@ async def parse_args(args: list[str]) -> Options:
         action="store_true",
     )
     parser.add_argument(
+        "--always-check-cache-status",
+        help="Always check cache status of evaluated packages. This could be slow for many evaluated derivations. (default: false)",
+        action="store_true",
+    )
+    parser.add_argument(
         "--copy-to",
         help="Copy build results to the given path (passed to nix copy, i.e. file:///tmp/cache?compression=none)",
     )
@@ -526,6 +533,7 @@ async def parse_args(args: list[str]) -> Options:
         always_upload_source=a.always_upload_source,
         remote=a.remote,
         skip_cached=a.skip_cached,
+        always_check_cache_status=a.always_check_cache_status,
         options=options,
         remote_ssh_options=remote_ssh_options,
         max_jobs=a.max_jobs,
@@ -736,7 +744,7 @@ async def nix_eval_jobs(tmp_dir: Path, opts: Options) -> AsyncIterator[Process]:
         elif opts.select_expr is not None:
             args.extend(["--select", opts.select_expr])
         args.append(opts.expr_file)
-    if opts.skip_cached:
+    if opts.skip_cached or opts.always_check_cache_status:
         args.append("--check-cache-status")
     if opts.remote:
         args = nix_shell("nixpkgs#nix-eval-jobs", "nix-eval-jobs") + args
@@ -1109,6 +1117,7 @@ class Job:
     attr: str
     drv_path: str
     outputs: dict[str, str]
+    cache_status: str | None = None
 
 
 class StopTask:
@@ -1132,6 +1141,13 @@ async def run_evaluation(
             raise Error(msg) from e
         error = job.get("error")
         attr = job.get("attr", "unknown-attribute")
+        cache_status = job.get("cacheStatus")
+        if cache_status is None:
+            if job.get("isCached", False):
+                cache_status = "cached"
+            else:
+                cache_status = "not-cached"
+
         result.append(
             Result(
                 result_type=ResultType.EVAL,
@@ -1140,18 +1156,14 @@ async def run_evaluation(
                 # TODO: maybe add this to nix-eval-jobs?
                 duration=0.0,
                 error=error,
+                cache_status=cache_status,
             )
         )
         if error:
             continue
-        cache_status = job.get("cacheStatus")
-        if cache_status is None:
-            # Legacy attribute
-            if job.get("isCached", False):
-                continue
         # Skip remotely cached jobs, but still consider
         # them for pushing if they are cached locally
-        elif cache_status == "cached":
+        if cache_status == "cached":
             continue
         elif cache_status == "local" and upload_queue is not None:
             outputs = {k: v for k, v in job.get("outputs", {}).items() if v is not None}
@@ -1164,7 +1176,7 @@ async def run_evaluation(
             msg = f"nix-eval-jobs did not return a drvPath: {line.decode()}"
             raise Error(msg)
         outputs = {k: v for k, v in job.get("outputs", {}).items() if v is not None}
-        build_queue.put_nowait(Job(attr, drv_path, outputs))
+        build_queue.put_nowait(Job(attr, drv_path, outputs, cache_status=cache_status))
     return await eval_proc.wait()
 
 
@@ -1208,6 +1220,7 @@ async def run_builds(
                     if build_result.return_code != 0
                     else None,
                     outputs=job.outputs or None,
+                    cache_status=job.cache_status,
                 )
             )
             if build_result.return_code != 0:
@@ -1528,12 +1541,33 @@ def format_successful_results(
         build_count = len(success_results[ResultType.BUILD])
         lines.append("\n<details>")
         lines.append(f"<summary>Built {build_count} packages</summary>\n")
-        lines.extend(
-            [
-                f"- {result.attr} ({result.duration:.2f}s)"
-                for result in success_results[ResultType.BUILD]
-            ]
-        )
+
+        for result in success_results[ResultType.BUILD]:
+            cache_text = ""
+            if result.cache_status == "cached":
+                cache_text = " (downloaded from cache)"
+            elif result.cache_status == "local":
+                cache_text = " (already in local store)"
+            elif result.cache_status == "not-cached":
+                cache_text = " (actually built)"
+
+            lines.append(f"- {result.attr} ({result.duration:.2f}s){cache_text}")
+
+        lines.append("</details>\n")
+
+    # Skipped because already cached
+    eval_results = success_results.get(ResultType.EVAL, [])
+    build_results = success_results.get(ResultType.BUILD, [])
+    build_attrs = {r.attr for r in build_results}
+
+    skipped_cached = [
+        r for r in eval_results
+        if r.cache_status in ("cached", "local") and r.attr not in build_attrs
+    ]
+    if skipped_cached:
+        lines.append("\n<details>")
+        lines.append(f"<summary>Skipped {len(skipped_cached)} packages (already cached)</summary>\n")
+        lines.extend([f"- {result.attr}" for result in skipped_cached])
         lines.append("</details>\n")
 
     # Successful evaluations
@@ -1839,6 +1873,7 @@ def dump_json(file: IO[str], results: list[Result]) -> None:
                     "duration": r.duration,
                     "error": r.error,
                     **({"outputs": r.outputs} if r.outputs is not None else {}),
+                    **({"cache_status": r.cache_status} if r.cache_status is not None else {}),
                 }
                 for r in results
             ]
