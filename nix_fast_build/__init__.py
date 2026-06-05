@@ -1873,6 +1873,7 @@ def dump_json(file: IO[str], results: list[Result]) -> None:
                     "duration": r.duration,
                     "error": r.error,
                     **({"outputs": r.outputs} if r.outputs is not None else {}),
+                    **({"cache_status": r.cache_status} if r.cache_status is not None else {}),
                 }
                 for r in results
             ]
